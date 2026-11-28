@@ -9,18 +9,18 @@ RequestExecutionLevel user ; Instalação a nível de usuário (não requer admi
 ; Definições Gerais
 ; ------------------------------------------------------------------------------
 !define PRODUCT_NAME "Scripts de Produtividade (Menu de Contexto)"
-!define PRODUCT_VERSION "2.3.0"
+!define PRODUCT_VERSION "2.4.0"
 !define PRODUCT_PUBLISHER "Nynsu"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ScriptsMenu"
 !define OUTPUT_EXE "scripts-menu-setup-v${PRODUCT_VERSION}.exe"
 
 ; Metadados do Executável para o Windows (Propriedades > Detalhes)
-VIProductVersion "2.3.0.0"
-VIFileVersion "2.3.0.0"
+VIProductVersion "2.4.0.0"
+VIFileVersion "2.4.0.0"
 VIAddVersionKey "FileDescription" "Instalador - Scripts de Produtividade (Menu de Contexto)"
 VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
-VIAddVersionKey "FileVersion" "2.3.0.0"
+VIAddVersionKey "FileVersion" "2.4.0.0"
 VIAddVersionKey "LegalCopyright" "© Nynsu"
 VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
 VIAddVersionKey "OriginalFilename" "${OUTPUT_EXE}"

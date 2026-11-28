@@ -11,6 +11,43 @@ if (-not (Test-Path $dllPath)) {
 }
 Add-Type -Path $dllPath
 
+function Normalize-Text {
+    param([string]$Texto)
+    $nfkd = $Texto.Normalize([System.Text.NormalizationForm]::FormKD)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in $nfkd.ToCharArray()) {
+        $cat = [System.Globalization.CharUnicodeInfo]::GetUnicodeCategory($ch)
+        if ($cat -ne [System.Globalization.UnicodeCategory]::NonSpacingMark -and [char]::IsLetterOrDigit($ch)) {
+            [void]$sb.Append([char]::ToLowerInvariant($ch))
+        }
+    }
+    return $sb.ToString()
+}
+
+function Get-Similarity {
+    param([string]$A, [string]$B)
+    $n = $A.Length
+    $m = $B.Length
+    if ($n -eq 0 -and $m -eq 0) { return 1.0 }
+    if ($n -eq 0 -or $m -eq 0) { return 0.0 }
+
+    $d = New-Object 'int[,]' ($n + 1), ($m + 1)
+    for ($i = 0; $i -le $n; $i++) { $d[$i, 0] = $i }
+    for ($j = 0; $j -le $m; $j++) { $d[0, $j] = $j }
+
+    for ($i = 1; $i -le $n; $i++) {
+        for ($j = 1; $j -le $m; $j++) {
+            $cost = if ($A[$i - 1] -eq $B[$j - 1]) { 0 } else { 1 }
+            $del = $d[($i - 1), $j] + 1
+            $ins = $d[$i, ($j - 1)] + 1
+            $sub = $d[($i - 1), ($j - 1)] + $cost
+            $d[$i, $j] = [Math]::Min($del, [Math]::Min($ins, $sub))
+        }
+    }
+    $maxLen = [Math]::Max($n, $m)
+    return 1.0 - ($d[$n, $m] / [double]$maxLen)
+}
+
 function Find-UniqueFile {
     param(
         [string]$Pasta,
@@ -27,6 +64,71 @@ function Find-UniqueFile {
         throw "Mais de um arquivo $Extensao encontrado em ${Pasta}: $nomes"
     }
     return $arquivos[0].FullName
+}
+
+function Select-PdfManual {
+    param(
+        $Pdfs,
+        [string]$Contexto
+    )
+    Write-Host "`nSelecione o PDF de dimensionamento em REF para '$Contexto':"
+    for ($i = 0; $i -lt $Pdfs.Count; $i++) {
+        Write-Host ("  [{0}] {1}" -f ($i + 1), $Pdfs[$i].Name)
+    }
+    while ($true) {
+        $resp = (Read-Host "Digite o numero correspondente").Trim()
+        $num = 0
+        if ([int]::TryParse($resp, [ref]$num) -and $num -ge 1 -and $num -le $Pdfs.Count) {
+            return $Pdfs[$num - 1].FullName
+        }
+        Write-Host "Opcao invalida. Tente novamente."
+    }
+}
+
+function Find-Dimensionamento {
+    param(
+        [string]$PastaRef,
+        [string]$NomeAldeia
+    )
+    $pdfs = @(Get-ChildItem -Path $PastaRef -File | Where-Object {
+        $_.Extension -ieq ".pdf" -and -not $_.Name.StartsWith("~$")
+    } | Sort-Object Name)
+
+    if ($pdfs.Count -eq 0) {
+        throw "Nenhum PDF encontrado em REF: $PastaRef"
+    }
+
+    if ([string]::IsNullOrEmpty($NomeAldeia)) {
+        $preferidos = @($pdfs | Where-Object { $_.BaseName -match "dimensionamento" })
+        $candidatos = if ($preferidos.Count -gt 0) { $preferidos } else { $pdfs }
+        if ($candidatos.Count -eq 1) {
+            return $candidatos[0].FullName
+        }
+        return (Select-PdfManual -Pdfs $candidatos -Contexto "projeto")
+    }
+
+    $alvo = Normalize-Text -Texto $NomeAldeia
+    $melhorPdf = $null
+    $melhorScore = 0.0
+
+    foreach ($pdf in $pdfs) {
+        $baseStem = $pdf.BaseName -replace '(_|-|\s)Dimensionamento$', ''
+        $candNorm = Normalize-Text -Texto $baseStem
+        if ($candNorm -eq $alvo) {
+            return $pdf.FullName
+        }
+        $score = Get-Similarity -A $alvo -B $candNorm
+        if ($score -gt $melhorScore) {
+            $melhorScore = $score
+            $melhorPdf = $pdf
+        }
+    }
+
+    if ($null -ne $melhorPdf -and $melhorScore -ge 0.75) {
+        return $melhorPdf.FullName
+    }
+
+    return (Select-PdfManual -Pdfs $pdfs -Contexto $NomeAldeia)
 }
 
 function Confirm-Generation {
@@ -54,9 +156,7 @@ function Convert-DocxToPdf {
     )
     $doc = $null
     try {
-        # ReadOnly = $true (3o parametro)
         $doc = $WordApp.Documents.Open($DocxPath, $false, $true)
-        # 17 = wdFormatPDF
         $doc.SaveAs2([ref]$PdfPath, [ref]17)
     } finally {
         if ($null -ne $doc) {
@@ -91,6 +191,63 @@ function Merge-Pdfs {
     }
 }
 
+function Invoke-ProcessSet {
+    param(
+        [string]$PastaEle,
+        [string]$PastaSpda,
+        [string]$PastaRef,
+        [string]$PastaSaida,
+        [string]$NomeAldeia,
+        [string]$TmpDir,
+        [ref]$WordAppRef
+    )
+    if (-not (Test-Path $PastaSpda -PathType Container)) {
+        throw "Pasta SPDA nao encontrada: $PastaSpda"
+    }
+
+    $pdfEle = Find-UniqueFile -Pasta $PastaEle -Extensao ".pdf"
+    $docxEle = Find-UniqueFile -Pasta $PastaEle -Extensao ".docx"
+    $dimPdf = Find-Dimensionamento -PastaRef $PastaRef -NomeAldeia $NomeAldeia
+
+    $pdfSpda = Find-UniqueFile -Pasta $PastaSpda -Extensao ".pdf"
+    $docxSpda = Find-UniqueFile -Pasta $PastaSpda -Extensao ".docx"
+
+    if (-not (Test-Path $PastaSaida)) {
+        New-Item -ItemType Directory -Path $PastaSaida -Force | Out-Null
+    }
+
+    $saidaEle = Join-Path $PastaSaida "ELE.pdf"
+    $saidaSpd = Join-Path $PastaSaida "SPD.pdf"
+
+    Write-Host "=== ELE.pdf ==="
+    if (Confirm-Generation -ArquivoSaida $saidaEle) {
+        if ($null -eq $WordAppRef.Value) {
+            $WordAppRef.Value = New-Object -ComObject Word.Application
+            $WordAppRef.Value.Visible = $false
+            $WordAppRef.Value.DisplayAlerts = 0
+        }
+        $docxEleNome = [System.IO.Path]::GetFileNameWithoutExtension($docxEle)
+        $docxElePdf = Join-Path $TmpDir ("ele_" + $docxEleNome + "_" + [guid]::NewGuid().ToString("N").Substring(0,6) + ".pdf")
+        Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxEle -Leaf)"
+        Convert-DocxToPdf -WordApp $WordAppRef.Value -DocxPath $docxEle -PdfPath $docxElePdf
+        Merge-Pdfs -OrdemPdfs @($pdfEle, $docxElePdf, $dimPdf) -ArquivoSaida $saidaEle
+    }
+
+    Write-Host "=== SPD.pdf ==="
+    if (Confirm-Generation -ArquivoSaida $saidaSpd) {
+        if ($null -eq $WordAppRef.Value) {
+            $WordAppRef.Value = New-Object -ComObject Word.Application
+            $WordAppRef.Value.Visible = $false
+            $WordAppRef.Value.DisplayAlerts = 0
+        }
+        $docxSpdaNome = [System.IO.Path]::GetFileNameWithoutExtension($docxSpda)
+        $docxSpdaPdf = Join-Path $TmpDir ("spda_" + $docxSpdaNome + "_" + [guid]::NewGuid().ToString("N").Substring(0,6) + ".pdf")
+        Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxSpda -Leaf)"
+        Convert-DocxToPdf -WordApp $WordAppRef.Value -DocxPath $docxSpda -PdfPath $docxSpdaPdf
+        Merge-Pdfs -OrdemPdfs @($pdfSpda, $docxSpdaPdf) -ArquivoSaida $saidaSpd
+    }
+}
+
 function Main {
     if ($RaizArg) {
         $raiz = (Resolve-Path $RaizArg).Path
@@ -109,65 +266,52 @@ function Main {
         }
     }
 
-    # Arquivos de Instalacoes Eletricas + REF
-    $pdfEle = Find-UniqueFile -Pasta $pastaEle -Extensao ".pdf"
-    $docxEle = Find-UniqueFile -Pasta $pastaEle -Extensao ".docx"
+    $subpastasEle = @(Get-ChildItem -Path $pastaEle -Directory | Where-Object {
+        -not $_.Name.StartsWith(".") -and -not $_.Name.StartsWith("_")
+    } | Sort-Object Name)
 
-    $mcaPdf = Join-Path $pastaRef "MCA.pdf"
-    $bPdf = Join-Path $pastaRef "B.pdf"
-    $cPdf = Join-Path $pastaRef "C.pdf"
-
-    foreach ($f in @($mcaPdf, $bPdf, $cPdf)) {
-        if (-not (Test-Path $f -PathType Leaf)) {
-            throw "Arquivo nao encontrado em REF: $f"
-        }
-    }
-
-    # Arquivos de SPDA
-    $pdfSpda = Find-UniqueFile -Pasta $pastaSpda -Extensao ".pdf"
-    $docxSpda = Find-UniqueFile -Pasta $pastaSpda -Extensao ".docx"
-
-    if (-not (Test-Path $pastaSaida)) {
-        New-Item -ItemType Directory -Path $pastaSaida -Force | Out-Null
-    }
-
-    $saidaEle = Join-Path $pastaSaida "ELE.pdf"
-    $saidaSpd = Join-Path $pastaSaida "SPD.pdf"
+    $arquivosDiretosEle = @(Get-ChildItem -Path $pastaEle -File | Where-Object {
+        $_.Extension -in @(".pdf", ".docx") -and -not $_.Name.StartsWith("~$")
+    })
 
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mesclar_pdf_" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 
     $wordApp = $null
     try {
-        Write-Host "=== ELE.pdf ==="
-        if (Confirm-Generation -ArquivoSaida $saidaEle) {
-            if ($null -eq $wordApp) {
-                $wordApp = New-Object -ComObject Word.Application
-                $wordApp.Visible = $false
-                $wordApp.DisplayAlerts = 0
-            }
-            $docxEleNome = [System.IO.Path]::GetFileNameWithoutExtension($docxEle)
-            $docxElePdf = Join-Path $tmpDir "ele_$docxEleNome.pdf"
-            Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxEle -Leaf)"
-            Convert-DocxToPdf -WordApp $wordApp -DocxPath $docxEle -PdfPath $docxElePdf
-            Merge-Pdfs -OrdemPdfs @($pdfEle, $docxElePdf, $mcaPdf, $bPdf, $cPdf) -ArquivoSaida $saidaEle
+        if ($arquivosDiretosEle.Count -gt 0) {
+            Invoke-ProcessSet -PastaEle $pastaEle -PastaSpda $pastaSpda -PastaRef $pastaRef -PastaSaida $pastaSaida -NomeAldeia $null -TmpDir $tmpDir -WordAppRef ([ref]$wordApp)
+            Write-Host "Concluido!"
+            return
         }
 
-        Write-Host "=== SPD.pdf ==="
-        if (Confirm-Generation -ArquivoSaida $saidaSpd) {
-            if ($null -eq $wordApp) {
-                $wordApp = New-Object -ComObject Word.Application
-                $wordApp.Visible = $false
-                $wordApp.DisplayAlerts = 0
-            }
-            $docxSpdaNome = [System.IO.Path]::GetFileNameWithoutExtension($docxSpda)
-            $docxSpdaPdf = Join-Path $tmpDir "spda_$docxSpdaNome.pdf"
-            Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxSpda -Leaf)"
-            Convert-DocxToPdf -WordApp $wordApp -DocxPath $docxSpda -PdfPath $docxSpdaPdf
-            Merge-Pdfs -OrdemPdfs @($pdfSpda, $docxSpdaPdf) -ArquivoSaida $saidaSpd
+        if ($subpastasEle.Count -eq 0) {
+            throw "Nenhum arquivo ou subpasta de aldeia encontrado em: $pastaEle"
         }
 
-        Write-Host "Concluido!"
+        Write-Host "Projeto multi-aldeia detectado ($($subpastasEle.Count) aldeias).`n"
+        $sucessos = 0
+        foreach ($subEle in $subpastasEle) {
+            $aldeia = $subEle.Name
+            Write-Host "--------------------------------------------------"
+            Write-Host "Aldeia: $aldeia"
+            Write-Host "--------------------------------------------------"
+            try {
+                Invoke-ProcessSet `
+                    -PastaEle $subEle.FullName `
+                    -PastaSpda (Join-Path $pastaSpda $aldeia) `
+                    -PastaRef $pastaRef `
+                    -PastaSaida (Join-Path $pastaSaida $aldeia) `
+                    -NomeAldeia $aldeia `
+                    -TmpDir $tmpDir `
+                    -WordAppRef ([ref]$wordApp)
+                $sucessos++
+            } catch {
+                Write-Host "[AVISO] Aldeia '$aldeia' pulada: $($_.Exception.Message)`n" -ForegroundColor Yellow
+            }
+        }
+
+        Write-Host "Concluido! $sucessos/$($subpastasEle.Count) aldeia(s) processada(s)."
     } finally {
         if ($null -ne $wordApp) {
             $wordApp.Quit() | Out-Null
@@ -179,10 +323,15 @@ function Main {
     }
 }
 
+$exitCode = 0
 try {
     Main
 } catch {
     Write-Host "`nErro: $($_.Exception.Message)" -ForegroundColor Red
+    $exitCode = 1
 } finally {
-    Read-Host "`nPressione ENTER para sair"
+    if ($env:MESCLAR_SEM_PAUSA -ne "1") {
+        Read-Host "`nPressione ENTER para sair"
+    }
 }
+exit $exitCode

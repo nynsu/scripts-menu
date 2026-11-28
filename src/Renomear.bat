@@ -24,17 +24,151 @@ echo ==================================================
 echo Diretorio de execucao: %CD%
 echo.
 
-:: Solicitando o nome da ALDEIA
-:ASK_ALDEIA
-set "ALDEIA="
-set /p ALDEIA=">Digite o nome/codigo da ALDEIA: "
-if "!ALDEIA!"=="" (
-    echo [ERRO] O nome/codigo da ALDEIA nao pode ficar em branco!
-    echo.
-    goto ASK_ALDEIA
+:: ====================================================
+:: DETECCAO DE PROJETO SIMPLES vs MULTI-ALDEIA
+:: ====================================================
+set "PASTA_ELE="
+for /d %%D in ("Instala*es El*tricas" "Instalacoes Eletricas" "*El*tricas*") do set "PASTA_ELE=%%D"
+
+set "TEM_ARQ_RAIZ=0"
+set "TEM_SUBPASTAS=0"
+
+if defined PASTA_ELE (
+    pushd "!PASTA_ELE!"
+    for %%F in (*.rvt *.docx *.ifc *.dwg *.pdf *.xlsx) do (
+        if exist "%%~F" set "TEM_ARQ_RAIZ=1"
+    )
+    for /d %%S in (*) do (
+        set "SUBNOME=%%~nxS"
+        if not "!SUBNOME:~0,1!"=="_" if not "!SUBNOME:~0,1!"=="." set "TEM_SUBPASTAS=1"
+    )
+    popd
 )
 
-:: Solicitando o VOLUME (Apenas numeros)
+if "!TEM_ARQ_RAIZ!"=="0" if "!TEM_SUBPASTAS!"=="1" goto MODO_MULTI_ALDEIA
+
+:: ====================================================
+:: MODO 1: PROJETO SIMPLES (1 ALDEIA NA RAIZ)
+:: ====================================================
+set "DEFAULT_ALDEIA="
+set "PERMITIR_PULAR=0"
+
+:: 1a tentativa: extrai do arquivo *_Dimensionamento.pdf na pasta REF
+if exist "REF\" (
+    for %%F in ("REF\*_Dimensionamento.pdf" "REF\*-Dimensionamento.pdf" "REF\* Dimensionamento.pdf") do (
+        if exist "%%~F" if not defined DEFAULT_ALDEIA (
+            set "REF_STEM=%%~nF"
+            set "REF_STEM=!REF_STEM:_Dimensionamento=!"
+            set "REF_STEM=!REF_STEM:-Dimensionamento=!"
+            set "REF_STEM=!REF_STEM: Dimensionamento=!"
+            if not "!REF_STEM!"=="" set "DEFAULT_ALDEIA=!REF_STEM!"
+        )
+    )
+)
+
+:: 2a tentativa: extrai do ultimo trecho apos "--" da pasta raiz (se nao for LOCAL)
+if not defined DEFAULT_ALDEIA (
+    for %%I in (".") do set "PASTA_RAIZ=%%~nxI"
+    if "!PASTA_RAIZ:--=!" neq "!PASTA_RAIZ!" (
+        set "TEMP_NOME=!PASTA_RAIZ:--=|!"
+        for %%A in ("!TEMP_NOME:|=" "!") do set "DEFAULT_ALDEIA=%%~A"
+        if /i "!DEFAULT_ALDEIA!"=="LOCAL" set "DEFAULT_ALDEIA="
+    )
+)
+
+call :LER_PARAMETROS
+if "!PULAR_ALDEIA!"=="1" goto FIM
+
+call :PROCESSAR_CONJUNTO "!PASTA_ELE!" "SPDA" "Arquivos enviados (PDF)"
+goto FIM
+
+:: ====================================================
+:: MODO 2: PROJETO MULTI-ALDEIA (SUBPASTAS)
+:: ====================================================
+:MODO_MULTI_ALDEIA
+echo Projeto multi-aldeia detectado em "!PASTA_ELE!".
+echo.
+
+for /d %%S in ("!PASTA_ELE!\*") do (
+    set "SUBNOME=%%~nxS"
+    if not "!SUBNOME:~0,1!"=="_" if not "!SUBNOME:~0,1!"=="." (
+        set "SUB_ELE=!PASTA_ELE!\!SUBNOME!"
+        set "SUB_SPDA=SPDA\!SUBNOME!"
+        set "SUB_CAD=Arquivos enviados (PDF)\!SUBNOME!"
+
+        call :VERIFICAR_TEM_ARQUIVOS "!SUB_ELE!" "!SUB_SPDA!" "!SUB_CAD!"
+        if "!TEM_ARQUIVOS!"=="1" (
+            echo ==================================================
+            echo   ALDEIA ENCONTRADA: !SUBNOME!
+            echo ==================================================
+            set "DEFAULT_ALDEIA=!SUBNOME!"
+            set "PERMITIR_PULAR=1"
+            call :LER_PARAMETROS
+            if "!PULAR_ALDEIA!"=="1" (
+                echo [PULADO] Aldeia "!SUBNOME!" ignorada pelo usuario.
+                echo.
+            ) else (
+                call :PROCESSAR_CONJUNTO "!SUB_ELE!" "!SUB_SPDA!" "!SUB_CAD!"
+            )
+        ) else (
+            echo [PULADO] "!SUBNOME!" nao possui arquivos para renomear.
+            echo.
+        )
+    )
+)
+goto FIM
+
+:: ====================================================
+:: SUB-ROTINA: VERIFICAR SE SUBPASTA TEM ARQUIVOS
+:: ====================================================
+:VERIFICAR_TEM_ARQUIVOS
+set "TEM_ARQUIVOS=0"
+for %%P in ("%~1" "%~2") do (
+    if exist "%%~P\" (
+        pushd "%%~P"
+        for %%F in (*.rvt *.docx *.ifc *.dwg *.pdf *.xlsx) do (
+            if exist "%%~F" set "TEM_ARQUIVOS=1"
+        )
+        popd
+    )
+)
+if exist "%~3\" (
+    pushd "%~3"
+    for %%F in (*.pdf) do (
+        if exist "%%~F" set "TEM_ARQUIVOS=1"
+    )
+    popd
+)
+goto :eof
+
+:: ====================================================
+:: SUB-ROTINA: LER PARAMETROS DA ALDEIA
+:: ====================================================
+:LER_PARAMETROS
+set "PULAR_ALDEIA=0"
+
+:ASK_ALDEIA
+set "ALDEIA="
+if defined DEFAULT_ALDEIA (
+    if "!PERMITIR_PULAR!"=="1" (
+        set /p ALDEIA=">Digite o nome/codigo da ALDEIA [ENTER = !DEFAULT_ALDEIA! | P = pular]: "
+        if /i "!ALDEIA!"=="P" (
+            set "PULAR_ALDEIA=1"
+            goto :eof
+        )
+    ) else (
+        set /p ALDEIA=">Digite o nome/codigo da ALDEIA [ENTER = !DEFAULT_ALDEIA!]: "
+    )
+    if "!ALDEIA!"=="" set "ALDEIA=!DEFAULT_ALDEIA!"
+) else (
+    set /p ALDEIA=">Digite o nome/codigo da ALDEIA: "
+    if "!ALDEIA!"=="" (
+        echo [ERRO] O nome/codigo da ALDEIA nao pode ficar em branco!
+        echo.
+        goto ASK_ALDEIA
+    )
+)
+
 :ASK_VOLUME
 set "VOLUME="
 set /p VOLUME=">Digite o VOLUME (ex: 15): "
@@ -51,7 +185,6 @@ if defined CHECK_NUM (
     goto ASK_VOLUME
 )
 
-:: Solicitando a ALTURA (Apenas numeros)
 :ASK_ALTURA
 set "ALTURA="
 set /p ALTURA=">Digite a ALTURA (ex: 6): "
@@ -68,10 +201,19 @@ if defined CHECK_NUM (
     goto ASK_ALTURA
 )
 
-:: Solicitando o TIPO DE SISTEMA (Apenas RED ou SFV)
 :ASK_REDE
+set "DEFAULT_REDE="
+if exist "REF\_data\inputs_projeto.json" (
+    for /f "usebackq delims=" %%R in (`powershell -NoProfile -Command "$p='REF\_data\inputs_projeto.json'; $a='!ALDEIA!'; function N($s){$k=$s.Normalize([System.Text.NormalizationForm]::FormKD);$b=New-Object System.Text.StringBuilder;foreach($c in $k.ToCharArray()){if([System.Globalization.CharUnicodeInfo]::GetUnicodeCategory($c)-ne'NonSpacingMark'-and[char]::IsLetterOrDigit($c)){[void]$b.Append([char]::ToLowerInvariant($c))}};$b.ToString()}; $d=Get-Content $p -Raw -Encoding utf8|ConvertFrom-Json; $ps=@($d.PSObject.Properties); $r=''; if($ps.Count -eq 1){$r=$ps[0].Value.rede}elseif($ps.Count -gt 1){$av=N $a;$bs=0;foreach($x in $ps){$kn=N(($x.Name -replace '_GEO.*$','') -replace '\.pdf$',''); if($kn -eq $av -or $av.StartsWith($kn) -or $kn.StartsWith($av)){$r=$x.Value.rede;break}; $cm=0;$ml=[Math]::Min($av.Length,$kn.Length);while($cm -lt $ml -and $av[$cm] -eq $kn[$cm]){$cm++}; $sc=$cm/[double][Math]::Max($av.Length,$kn.Length); if($sc -gt $bs){$bs=$sc;if($sc -ge 0.6){$r=$x.Value.rede}}}}; if($r){$rn=N $r; if($rn -like '*concession*'){'RED'}elseif($rn -like '*fotovolt*'){'SFV'}}"`) do set "DEFAULT_REDE=%%R"
+)
+
 set "REDE="
-set /p REDE=">Digite o tipo de sistema (ex: RED ou SFV): "
+if defined DEFAULT_REDE (
+    set /p REDE=">Digite o tipo de sistema (ex: RED ou SFV) [ENTER = !DEFAULT_REDE!]: "
+    if "!REDE!"=="" set "REDE=!DEFAULT_REDE!"
+) else (
+    set /p REDE=">Digite o tipo de sistema (ex: RED ou SFV): "
+)
 if /i "!REDE!"=="RED" set "REDE=RED" & goto REDE_OK
 if /i "!REDE!"=="SFV" set "REDE=SFV" & goto REDE_OK
 
@@ -80,7 +222,6 @@ echo.
 goto ASK_REDE
 
 :REDE_OK
-
 echo.
 echo --------------------------------------------------
 echo Parametros definidos:
@@ -90,17 +231,21 @@ echo - ALTURA: !ALTURA!
 echo - REDE: !REDE!
 echo --------------------------------------------------
 echo.
+goto :eof
 
 :: ====================================================
-:: 1. PASTA "Instalações Elétricas" (Busca por padrão)
+:: SUB-ROTINA: PROCESSAR AS 3 PASTAS DE UM CONJUNTO
+:: %~1 = Pasta ELE | %~2 = Pasta SPDA | %~3 = Pasta Cadernos
 :: ====================================================
-set "PASTA_ELE="
-for /d %%D in ("Instala*es El*tricas" "Instalacoes Eletricas" "*El*tricas*") do set "PASTA_ELE=%%D"
+:PROCESSAR_CONJUNTO
+set "DIR_ELE=%~1"
+set "DIR_SPDA=%~2"
+set "DIR_CAD=%~3"
 
-if defined PASTA_ELE (
-    echo Processando pasta "!PASTA_ELE!"...
-    pushd "!PASTA_ELE!"
-    
+:: 1. PASTA ELE
+if defined DIR_ELE if exist "!DIR_ELE!\" (
+    echo Processando pasta "!DIR_ELE!"...
+    pushd "!DIR_ELE!"
     for %%F in (*.rvt *.docx *.ifc *.dwg *.pdf *.xlsx) do (
         if exist "%%~F" (
             set "FILENAME=%%~nxF"
@@ -137,17 +282,14 @@ if defined PASTA_ELE (
     popd
     echo.
 ) else (
-    echo [AVISO] A pasta "Instalacoes Eletricas" nao foi encontrada em "%CD%".
+    echo [AVISO] A pasta "!DIR_ELE!" nao foi encontrada em "%CD%".
     echo.
 )
 
-:: ====================================================
-:: 2. PASTA "SPDA"
-:: ====================================================
-if exist "SPDA\" (
-    echo Processando pasta "SPDA"...
-    pushd "SPDA"
-    
+:: 2. PASTA SPDA
+if exist "!DIR_SPDA!\" (
+    echo Processando pasta "!DIR_SPDA!"...
+    pushd "!DIR_SPDA!"
     for %%F in (*.rvt *.docx *.ifc *.dwg *.pdf *.xlsx) do (
         if exist "%%~F" (
             set "FILENAME=%%~nxF"
@@ -171,22 +313,19 @@ if exist "SPDA\" (
     popd
     echo.
 ) else (
-    echo [AVISO] A pasta "SPDA" nao foi encontrada em "%CD%".
+    echo [AVISO] A pasta "!DIR_SPDA!" nao foi encontrada em "%CD%".
     echo.
 )
 
-:: ====================================================
-:: 3. PASTA "Arquivos enviados (PDF)" (Cadernos Finais)
-:: ====================================================
-if exist "Arquivos enviados (PDF)\" (
-    echo Processando pasta "Arquivos enviados (PDF)"...
-    pushd "Arquivos enviados (PDF)"
-    
+:: 3. PASTA Arquivos enviados (PDF)
+if exist "!DIR_CAD!\" (
+    echo Processando pasta "!DIR_CAD!"...
+    pushd "!DIR_CAD!"
     for %%F in (*.pdf) do (
         if exist "%%~F" (
             set "FILENAME=%%~nxF"
             set "TRATADO=0"
-            
+
             REM Caderno ELE
             if /i "!FILENAME:ELE=!" neq "!FILENAME!" (
                 set "NOME_NOVO=!ALDEIA!_CAD_DEF_ELE_R00.pdf"
@@ -194,7 +333,7 @@ if exist "Arquivos enviados (PDF)\" (
                 echo   [OK - CADERNO ELE] "%%~nxF -> !NOME_NOVO!"
                 set "TRATADO=1"
             )
-            
+
             REM Caderno SPD
             if "!TRATADO!"=="0" (
                 if /i "!FILENAME:SPD=!" neq "!FILENAME!" (
@@ -208,10 +347,12 @@ if exist "Arquivos enviados (PDF)\" (
     popd
     echo.
 ) else (
-    echo [AVISO] A pasta "Arquivos enviados (PDF)" nao foi encontrada em "%CD%".
+    echo [AVISO] A pasta "!DIR_CAD!" nao foi encontrada em "%CD%".
     echo.
 )
+goto :eof
 
+:FIM
 :: Atualiza as janelas do Windows Explorer para refletir os novos nomes
 powershell -NoProfile -Command "$s = New-Object -ComObject Shell.Application; foreach ($w in $s.Windows()) { try { $w.Refresh() } catch {} }" > nul 2>&1
 
