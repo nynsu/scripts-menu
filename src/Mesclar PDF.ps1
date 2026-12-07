@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$RaizArg
 )
 
@@ -148,20 +148,63 @@ function Confirm-Generation {
     }
 }
 
+function Close-WordApp {
+    param([ref]$WordAppRef)
+    if ($null -ne $WordAppRef.Value) {
+        try {
+            $WordAppRef.Value.Quit($false) | Out-Null
+        } catch {
+        }
+        try {
+            [System.Runtime.Interopservices.Marshal]::ReleaseComObject($WordAppRef.Value) | Out-Null
+        } catch {
+        }
+        $WordAppRef.Value = $null
+    }
+}
+
 function Convert-DocxToPdf {
     param(
-        $WordApp,
+        [ref]$WordAppRef,
         [string]$DocxPath,
-        [string]$PdfPath
+        [string]$PdfPath,
+        [string]$TmpDir,
+        [string]$Prefixo
     )
-    $doc = $null
+    # Copia para pasta temporaria local com nome curto para evitar bloqueios
+    # do OneDrive/SharePoint e limites de tamanho de caminho do Word.
+    $tmpDocx = Join-Path $TmpDir ($Prefixo + "_" + [guid]::NewGuid().ToString("N").Substring(0, 6) + "_in.docx")
+    Copy-Item -LiteralPath $DocxPath -Destination $tmpDocx -Force
     try {
-        $doc = $WordApp.Documents.Open($DocxPath, $false, $true)
-        $doc.SaveAs2([ref]$PdfPath, [ref]17)
-    } finally {
-        if ($null -ne $doc) {
-            $doc.Close($false) | Out-Null
-            [System.Runtime.Interopservices.Marshal]::ReleaseComObject($doc) | Out-Null
+        Set-ItemProperty -LiteralPath $tmpDocx -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue
+    } catch {
+    }
+
+    $tentativa = 0
+    while ($true) {
+        $tentativa++
+        if ($null -eq $WordAppRef.Value) {
+            $WordAppRef.Value = New-Object -ComObject Word.Application
+            $WordAppRef.Value.Visible = $false
+            $WordAppRef.Value.DisplayAlerts = 0
+        }
+
+        $doc = $null
+        try {
+            $doc = $WordAppRef.Value.Documents.Open($tmpDocx, $false, $true, $false)
+            $doc.SaveAs2([ref]$PdfPath, [ref]17)
+            return
+        } catch {
+            Close-WordApp -WordAppRef $WordAppRef
+            if ($tentativa -ge 2) {
+                throw
+            }
+            Start-Sleep -Milliseconds 500
+        } finally {
+            if ($null -ne $doc) {
+                try { $doc.Close($false) | Out-Null } catch {}
+                try { [System.Runtime.Interopservices.Marshal]::ReleaseComObject($doc) | Out-Null } catch {}
+            }
         }
     }
 }
@@ -169,12 +212,19 @@ function Convert-DocxToPdf {
 function Merge-Pdfs {
     param(
         [string[]]$OrdemPdfs,
-        [string]$ArquivoSaida
+        [string]$ArquivoSaida,
+        [string[]]$NomesExibicao = @()
     )
     $outputDoc = New-Object PdfSharp.Pdf.PdfDocument
     try {
-        foreach ($pdfPath in $OrdemPdfs) {
-            Write-Host "Adicionando: $(Split-Path $pdfPath -Leaf)"
+        for ($idx = 0; $idx -lt $OrdemPdfs.Count; $idx++) {
+            $pdfPath = $OrdemPdfs[$idx]
+            $nomeExibicao = if ($idx -lt $NomesExibicao.Count -and $NomesExibicao[$idx]) {
+                $NomesExibicao[$idx]
+            } else {
+                Split-Path $pdfPath -Leaf
+            }
+            Write-Host "Adicionando: $nomeExibicao"
             $inputDoc = [PdfSharp.Pdf.IO.PdfReader]::Open($pdfPath, [PdfSharp.Pdf.IO.PdfDocumentOpenMode]::Import)
             try {
                 for ($i = 0; $i -lt $inputDoc.PageCount; $i++) {
@@ -221,30 +271,26 @@ function Invoke-ProcessSet {
 
     Write-Host "=== ELE.pdf ==="
     if (Confirm-Generation -ArquivoSaida $saidaEle) {
-        if ($null -eq $WordAppRef.Value) {
-            $WordAppRef.Value = New-Object -ComObject Word.Application
-            $WordAppRef.Value.Visible = $false
-            $WordAppRef.Value.DisplayAlerts = 0
-        }
         $docxEleNome = [System.IO.Path]::GetFileNameWithoutExtension($docxEle)
-        $docxElePdf = Join-Path $TmpDir ("ele_" + $docxEleNome + "_" + [guid]::NewGuid().ToString("N").Substring(0,6) + ".pdf")
+        $docxElePdf = Join-Path $TmpDir ("ele_" + [guid]::NewGuid().ToString("N").Substring(0, 6) + "_out.pdf")
         Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxEle -Leaf)"
-        Convert-DocxToPdf -WordApp $WordAppRef.Value -DocxPath $docxEle -PdfPath $docxElePdf
-        Merge-Pdfs -OrdemPdfs @($pdfEle, $docxElePdf, $dimPdf) -ArquivoSaida $saidaEle
+        Convert-DocxToPdf -WordAppRef $WordAppRef -DocxPath $docxEle -PdfPath $docxElePdf -TmpDir $TmpDir -Prefixo "ele"
+        Merge-Pdfs `
+            -OrdemPdfs @($pdfEle, $docxElePdf, $dimPdf) `
+            -NomesExibicao @((Split-Path $pdfEle -Leaf), "ele_$docxEleNome.pdf", (Split-Path $dimPdf -Leaf)) `
+            -ArquivoSaida $saidaEle
     }
 
     Write-Host "=== SPD.pdf ==="
     if (Confirm-Generation -ArquivoSaida $saidaSpd) {
-        if ($null -eq $WordAppRef.Value) {
-            $WordAppRef.Value = New-Object -ComObject Word.Application
-            $WordAppRef.Value.Visible = $false
-            $WordAppRef.Value.DisplayAlerts = 0
-        }
         $docxSpdaNome = [System.IO.Path]::GetFileNameWithoutExtension($docxSpda)
-        $docxSpdaPdf = Join-Path $TmpDir ("spda_" + $docxSpdaNome + "_" + [guid]::NewGuid().ToString("N").Substring(0,6) + ".pdf")
+        $docxSpdaPdf = Join-Path $TmpDir ("spda_" + [guid]::NewGuid().ToString("N").Substring(0, 6) + "_out.pdf")
         Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxSpda -Leaf)"
-        Convert-DocxToPdf -WordApp $WordAppRef.Value -DocxPath $docxSpda -PdfPath $docxSpdaPdf
-        Merge-Pdfs -OrdemPdfs @($pdfSpda, $docxSpdaPdf) -ArquivoSaida $saidaSpd
+        Convert-DocxToPdf -WordAppRef $WordAppRef -DocxPath $docxSpda -PdfPath $docxSpdaPdf -TmpDir $TmpDir -Prefixo "spda"
+        Merge-Pdfs `
+            -OrdemPdfs @($pdfSpda, $docxSpdaPdf) `
+            -NomesExibicao @((Split-Path $pdfSpda -Leaf), "spda_$docxSpdaNome.pdf") `
+            -ArquivoSaida $saidaSpd
     }
 }
 
@@ -274,7 +320,7 @@ function Main {
         $_.Extension -in @(".pdf", ".docx") -and -not $_.Name.StartsWith("~$")
     })
 
-    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mesclar_pdf_" + [guid]::NewGuid().ToString("N"))
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mp_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 
     $wordApp = $null
@@ -313,10 +359,7 @@ function Main {
 
         Write-Host "Concluido! $sucessos/$($subpastasEle.Count) aldeia(s) processada(s)."
     } finally {
-        if ($null -ne $wordApp) {
-            $wordApp.Quit() | Out-Null
-            [System.Runtime.Interopservices.Marshal]::ReleaseComObject($wordApp) | Out-Null
-        }
+        Close-WordApp -WordAppRef ([ref]$wordApp)
         if (Test-Path $tmpDir) {
             Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         }

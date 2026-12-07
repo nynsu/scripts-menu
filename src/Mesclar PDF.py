@@ -1,11 +1,95 @@
 import difflib
 import os
+import shutil
+import stat
 import sys
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 from docx2pdf import convert
 from pypdf import PdfWriter
+
+
+class ConversorWord:
+    def __init__(self) -> None:
+        self._word = None
+        self._usar_com_direto = sys.platform == "win32"
+
+    def _garantir_word(self):
+        if self._word is None:
+            import win32com.client
+
+            word = win32com.client.DispatchEx("Word.Application")
+            word.Visible = False
+            word.DisplayAlerts = 0  # wdAlertsNone
+            self._word = word
+        return self._word
+
+    def _converter_via_com(self, src_abs: str, dst_abs: str) -> None:
+        word = self._garantir_word()
+        doc = None
+        try:
+            doc = word.Documents.Open(src_abs, False, True, False)
+            try:
+                doc.SaveAs2(dst_abs, 17)
+            except AttributeError:
+                doc.SaveAs(dst_abs, 17)
+        finally:
+            if doc is not None:
+                try:
+                    doc.Close(0)
+                except Exception:
+                    pass
+
+    def converter(
+        self,
+        docx_origem: Path,
+        pdf_destino: Path,
+        tmp_dir: Path,
+        prefixo: str,
+    ) -> None:
+        # Copia para pasta temporária local com nome curto para evitar bloqueios
+        # de sincronização do OneDrive/SharePoint e limites de tamanho de caminho do Word.
+        tmp_docx = tmp_dir / f"{prefixo}_in.docx"
+        shutil.copy2(docx_origem, tmp_docx)
+        try:
+            os.chmod(tmp_docx, os.stat(tmp_docx).st_mode | stat.S_IWRITE)
+        except OSError:
+            pass
+
+        src_abs = str(tmp_docx.resolve())
+        dst_abs = str(pdf_destino.resolve())
+
+        if self._usar_com_direto:
+            try:
+                import win32com.client  # noqa: F401
+            except ImportError:
+                self._usar_com_direto = False
+
+        if not self._usar_com_direto:
+            convert(src_abs, dst_abs)
+            return
+
+        try:
+            self._converter_via_com(src_abs, dst_abs)
+        except Exception:
+            # Se a instância COM do Word travar ou desconectar, reinicia e tenta uma vez
+            self.fechar()
+            time.sleep(0.5)
+            try:
+                self._converter_via_com(src_abs, dst_abs)
+            except Exception:
+                self.fechar()
+                raise
+
+    def fechar(self) -> None:
+        if self._word is not None:
+            try:
+                self._word.Quit(0)
+            except Exception:
+                pass
+            self._word = None
 
 
 def normalizar_texto(texto: str) -> str:
@@ -97,15 +181,26 @@ def confirmar_geracao(arquivo_saida: Path) -> bool:
         print("Resposta inválida. Digite S para sobrescrever ou N para pular.")
 
 
-def mesclar_pdfs(ordem_pdfs: list[Path], arquivo_saida: Path) -> None:
+def mesclar_pdfs(
+    ordem_pdfs: list[Path | tuple[Path, str]],
+    arquivo_saida: Path,
+) -> None:
     writer = PdfWriter()
-    for pdf in ordem_pdfs:
-        print(f"Adicionando: {pdf.name}")
-        writer.append(str(pdf))
+    try:
+        for item in ordem_pdfs:
+            if isinstance(item, tuple):
+                pdf, nome_exibicao = item
+            else:
+                pdf, nome_exibicao = item, item.name
+            print(f"Adicionando: {nome_exibicao}")
+            writer.append(str(pdf))
 
-    with open(arquivo_saida, "wb") as f_out:
-        writer.write(f_out)
-    print(f"Salvo em: {arquivo_saida}\n")
+        with open(arquivo_saida, "wb") as f_out:
+            writer.write(f_out)
+        print(f"Salvo em: {arquivo_saida}\n")
+    finally:
+        if hasattr(writer, "close"):
+            writer.close()
 
 
 def processar_conjunto(
@@ -114,6 +209,7 @@ def processar_conjunto(
     pasta_ref: Path,
     pasta_saida: Path,
     nome_aldeia: str | None = None,
+    conversor: ConversorWord | None = None,
 ) -> None:
     if not pasta_spda.is_dir():
         raise FileNotFoundError(f"Pasta SPDA não encontrada: {pasta_spda}")
@@ -129,28 +225,36 @@ def processar_conjunto(
     saida_ele = pasta_saida / "ELE.pdf"
     saida_spd = pasta_saida / "SPD.pdf"
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir)
+    conversor_local = conversor is None
+    if conversor is None:
+        conversor = ConversorWord()
 
-        print("=== ELE.pdf ===")
-        if confirmar_geracao(saida_ele):
-            docx_ele_pdf = tmp_path / f"ele_{docx_ele.stem}.pdf"
-            print(f"Convertendo DOCX -> PDF: {docx_ele.name}")
-            convert(str(docx_ele), str(docx_ele_pdf))
-            mesclar_pdfs(
-                [pdf_ele, docx_ele_pdf, dim_pdf],
-                saida_ele,
-            )
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
 
-        print("=== SPD.pdf ===")
-        if confirmar_geracao(saida_spd):
-            docx_spda_pdf = tmp_path / f"spda_{docx_spda.stem}.pdf"
-            print(f"Convertendo DOCX -> PDF: {docx_spda.name}")
-            convert(str(docx_spda), str(docx_spda_pdf))
-            mesclar_pdfs(
-                [pdf_spda, docx_spda_pdf],
-                saida_spd,
-            )
+            print("=== ELE.pdf ===")
+            if confirmar_geracao(saida_ele):
+                docx_ele_pdf = tmp_path / "ele_out.pdf"
+                print(f"Convertendo DOCX -> PDF: {docx_ele.name}")
+                conversor.converter(docx_ele, docx_ele_pdf, tmp_path, "ele")
+                mesclar_pdfs(
+                    [pdf_ele, (docx_ele_pdf, f"ele_{docx_ele.stem}.pdf"), dim_pdf],
+                    saida_ele,
+                )
+
+            print("=== SPD.pdf ===")
+            if confirmar_geracao(saida_spd):
+                docx_spda_pdf = tmp_path / "spda_out.pdf"
+                print(f"Convertendo DOCX -> PDF: {docx_spda.name}")
+                conversor.converter(docx_spda, docx_spda_pdf, tmp_path, "spda")
+                mesclar_pdfs(
+                    [pdf_spda, (docx_spda_pdf, f"spda_{docx_spda.stem}.pdf")],
+                    saida_spd,
+                )
+    finally:
+        if conversor_local:
+            conversor.fechar()
 
 
 def main():
@@ -176,36 +280,48 @@ def main():
         and not f.name.startswith("~$")
     ]
 
-    if arquivos_diretos_ele:
-        processar_conjunto(pasta_ele, pasta_spda, pasta_ref, pasta_saida, nome_aldeia=None)
-        print("Concluído!")
-        return
-
-    if not subpastas_ele:
-        raise FileNotFoundError(
-            f"Nenhum arquivo ou subpasta de aldeia encontrado em: {pasta_ele}"
-        )
-
-    print(f"Projeto multi-aldeia detectado ({len(subpastas_ele)} aldeias).\n")
-    sucessos = 0
-    for sub_ele in subpastas_ele:
-        aldeia = sub_ele.name
-        print(f"--------------------------------------------------")
-        print(f"Aldeia: {aldeia}")
-        print(f"--------------------------------------------------")
-        try:
+    conversor = ConversorWord()
+    try:
+        if arquivos_diretos_ele:
             processar_conjunto(
-                sub_ele,
-                pasta_spda / aldeia,
+                pasta_ele,
+                pasta_spda,
                 pasta_ref,
-                pasta_saida / aldeia,
-                nome_aldeia=aldeia,
+                pasta_saida,
+                nome_aldeia=None,
+                conversor=conversor,
             )
-            sucessos += 1
-        except Exception as e:
-            print(f"[AVISO] Aldeia '{aldeia}' pulada: {e}\n")
+            print("Concluído!")
+            return
 
-    print(f"Concluído! {sucessos}/{len(subpastas_ele)} aldeia(s) processada(s).")
+        if not subpastas_ele:
+            raise FileNotFoundError(
+                f"Nenhum arquivo ou subpasta de aldeia encontrado em: {pasta_ele}"
+            )
+
+        print(f"Projeto multi-aldeia detectado ({len(subpastas_ele)} aldeias).\n")
+        sucessos = 0
+        for sub_ele in subpastas_ele:
+            aldeia = sub_ele.name
+            print(f"--------------------------------------------------")
+            print(f"Aldeia: {aldeia}")
+            print(f"--------------------------------------------------")
+            try:
+                processar_conjunto(
+                    sub_ele,
+                    pasta_spda / aldeia,
+                    pasta_ref,
+                    pasta_saida / aldeia,
+                    nome_aldeia=aldeia,
+                    conversor=conversor,
+                )
+                sucessos += 1
+            except Exception as e:
+                print(f"[AVISO] Aldeia '{aldeia}' pulada: {e}\n")
+
+        print(f"Concluído! {sucessos}/{len(subpastas_ele)} aldeia(s) processada(s).")
+    finally:
+        conversor.fechar()
 
 
 if __name__ == "__main__":
