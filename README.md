@@ -14,7 +14,7 @@ As opções são instaladas com ícones nativos e agrupadas em uma seção exclu
 ## 🚀 Como Instalar
 
 ### Opção 1: Instalador Executável (Recomendado para PCs pessoais)
-1. Baixe o executável mais recente na aba **Releases** (ex: `scripts-menu-setup-v2.4.2.exe`).
+1. Baixe o executável mais recente na aba **Releases** (ex: `scripts-menu-setup-v2.4.3.exe`).
 2. Dê dois cliques no arquivo baixado e clique em **Instalar**.
 3. Pronto!
 

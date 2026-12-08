@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$RaizArg
 )
 
@@ -251,47 +251,59 @@ function Invoke-ProcessSet {
         [string]$TmpDir,
         [ref]$WordAppRef
     )
-    if (-not (Test-Path $PastaSpda -PathType Container)) {
-        throw "Pasta SPDA nao encontrada: $PastaSpda"
-    }
-
-    $pdfEle = Find-UniqueFile -Pasta $PastaEle -Extensao ".pdf"
-    $docxEle = Find-UniqueFile -Pasta $PastaEle -Extensao ".docx"
-    $dimPdf = Find-Dimensionamento -PastaRef $PastaRef -NomeAldeia $NomeAldeia
-
-    $pdfSpda = Find-UniqueFile -Pasta $PastaSpda -Extensao ".pdf"
-    $docxSpda = Find-UniqueFile -Pasta $PastaSpda -Extensao ".docx"
-
-    if (-not (Test-Path $PastaSaida)) {
-        New-Item -ItemType Directory -Path $PastaSaida -Force | Out-Null
-    }
-
+    $processouAlgo = $false
     $saidaEle = Join-Path $PastaSaida "ELE.pdf"
     $saidaSpd = Join-Path $PastaSaida "SPD.pdf"
 
     Write-Host "=== ELE.pdf ==="
-    if (Confirm-Generation -ArquivoSaida $saidaEle) {
-        $docxEleNome = [System.IO.Path]::GetFileNameWithoutExtension($docxEle)
-        $docxElePdf = Join-Path $TmpDir ("ele_" + [guid]::NewGuid().ToString("N").Substring(0, 6) + "_out.pdf")
-        Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxEle -Leaf)"
-        Convert-DocxToPdf -WordAppRef $WordAppRef -DocxPath $docxEle -PdfPath $docxElePdf -TmpDir $TmpDir -Prefixo "ele"
-        Merge-Pdfs `
-            -OrdemPdfs @($pdfEle, $docxElePdf, $dimPdf) `
-            -NomesExibicao @((Split-Path $pdfEle -Leaf), "ele_$docxEleNome.pdf", (Split-Path $dimPdf -Leaf)) `
-            -ArquivoSaida $saidaEle
+    try {
+        $pdfEle = Find-UniqueFile -Pasta $PastaEle -Extensao ".pdf"
+        $docxEle = Find-UniqueFile -Pasta $PastaEle -Extensao ".docx"
+        $dimPdf = Find-Dimensionamento -PastaRef $PastaRef -NomeAldeia $NomeAldeia
+        if (Confirm-Generation -ArquivoSaida $saidaEle) {
+            if (-not (Test-Path $PastaSaida)) {
+                New-Item -ItemType Directory -Path $PastaSaida -Force | Out-Null
+            }
+            $docxEleNome = [System.IO.Path]::GetFileNameWithoutExtension($docxEle)
+            $docxElePdf = Join-Path $TmpDir ("ele_" + [guid]::NewGuid().ToString("N").Substring(0, 6) + "_out.pdf")
+            Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxEle -Leaf)"
+            Convert-DocxToPdf -WordAppRef $WordAppRef -DocxPath $docxEle -PdfPath $docxElePdf -TmpDir $TmpDir -Prefixo "ele"
+            Merge-Pdfs `
+                -OrdemPdfs @($pdfEle, $docxElePdf, $dimPdf) `
+                -NomesExibicao @((Split-Path $pdfEle -Leaf), "ele_$docxEleNome.pdf", (Split-Path $dimPdf -Leaf)) `
+                -ArquivoSaida $saidaEle
+        }
+        $processouAlgo = $true
+    } catch {
+        Write-Host "[AVISO] ELE.pdf pulado: $($_.Exception.Message)`n" -ForegroundColor Yellow
     }
 
     Write-Host "=== SPD.pdf ==="
-    if (Confirm-Generation -ArquivoSaida $saidaSpd) {
-        $docxSpdaNome = [System.IO.Path]::GetFileNameWithoutExtension($docxSpda)
-        $docxSpdaPdf = Join-Path $TmpDir ("spda_" + [guid]::NewGuid().ToString("N").Substring(0, 6) + "_out.pdf")
-        Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxSpda -Leaf)"
-        Convert-DocxToPdf -WordAppRef $WordAppRef -DocxPath $docxSpda -PdfPath $docxSpdaPdf -TmpDir $TmpDir -Prefixo "spda"
-        Merge-Pdfs `
-            -OrdemPdfs @($pdfSpda, $docxSpdaPdf) `
-            -NomesExibicao @((Split-Path $pdfSpda -Leaf), "spda_$docxSpdaNome.pdf") `
-            -ArquivoSaida $saidaSpd
+    try {
+        if (-not (Test-Path $PastaSpda -PathType Container)) {
+            throw "Pasta SPDA nao encontrada: $PastaSpda"
+        }
+        $pdfSpda = Find-UniqueFile -Pasta $PastaSpda -Extensao ".pdf"
+        $docxSpda = Find-UniqueFile -Pasta $PastaSpda -Extensao ".docx"
+        if (Confirm-Generation -ArquivoSaida $saidaSpd) {
+            if (-not (Test-Path $PastaSaida)) {
+                New-Item -ItemType Directory -Path $PastaSaida -Force | Out-Null
+            }
+            $docxSpdaNome = [System.IO.Path]::GetFileNameWithoutExtension($docxSpda)
+            $docxSpdaPdf = Join-Path $TmpDir ("spda_" + [guid]::NewGuid().ToString("N").Substring(0, 6) + "_out.pdf")
+            Write-Host "Convertendo DOCX -> PDF: $(Split-Path $docxSpda -Leaf)"
+            Convert-DocxToPdf -WordAppRef $WordAppRef -DocxPath $docxSpda -PdfPath $docxSpdaPdf -TmpDir $TmpDir -Prefixo "spda"
+            Merge-Pdfs `
+                -OrdemPdfs @($pdfSpda, $docxSpdaPdf) `
+                -NomesExibicao @((Split-Path $pdfSpda -Leaf), "spda_$docxSpdaNome.pdf") `
+                -ArquivoSaida $saidaSpd
+        }
+        $processouAlgo = $true
+    } catch {
+        Write-Host "[AVISO] SPD.pdf pulado: $($_.Exception.Message)`n" -ForegroundColor Yellow
     }
+
+    return $processouAlgo
 }
 
 function Main {
@@ -326,7 +338,7 @@ function Main {
     $wordApp = $null
     try {
         if ($arquivosDiretosEle.Count -gt 0) {
-            Invoke-ProcessSet -PastaEle $pastaEle -PastaSpda $pastaSpda -PastaRef $pastaRef -PastaSaida $pastaSaida -NomeAldeia $null -TmpDir $tmpDir -WordAppRef ([ref]$wordApp)
+            $null = Invoke-ProcessSet -PastaEle $pastaEle -PastaSpda $pastaSpda -PastaRef $pastaRef -PastaSaida $pastaSaida -NomeAldeia $null -TmpDir $tmpDir -WordAppRef ([ref]$wordApp)
             Write-Host "Concluido!"
             return
         }
@@ -343,7 +355,7 @@ function Main {
             Write-Host "Aldeia: $aldeia"
             Write-Host "--------------------------------------------------"
             try {
-                Invoke-ProcessSet `
+                $ok = Invoke-ProcessSet `
                     -PastaEle $subEle.FullName `
                     -PastaSpda (Join-Path $pastaSpda $aldeia) `
                     -PastaRef $pastaRef `
@@ -351,7 +363,7 @@ function Main {
                     -NomeAldeia $aldeia `
                     -TmpDir $tmpDir `
                     -WordAppRef ([ref]$wordApp)
-                $sucessos++
+                if ($ok) { $sucessos++ }
             } catch {
                 Write-Host "[AVISO] Aldeia '$aldeia' pulada: $($_.Exception.Message)`n" -ForegroundColor Yellow
             }

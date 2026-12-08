@@ -210,18 +210,8 @@ def processar_conjunto(
     pasta_saida: Path,
     nome_aldeia: str | None = None,
     conversor: ConversorWord | None = None,
-) -> None:
-    if not pasta_spda.is_dir():
-        raise FileNotFoundError(f"Pasta SPDA não encontrada: {pasta_spda}")
-
-    pdf_ele = encontrar_arquivo_unico(pasta_ele, ".pdf")
-    docx_ele = encontrar_arquivo_unico(pasta_ele, ".docx")
-    dim_pdf = encontrar_dimensionamento(pasta_ref, nome_aldeia)
-
-    pdf_spda = encontrar_arquivo_unico(pasta_spda, ".pdf")
-    docx_spda = encontrar_arquivo_unico(pasta_spda, ".docx")
-
-    pasta_saida.mkdir(parents=True, exist_ok=True)
+) -> bool:
+    processou_algo = False
     saida_ele = pasta_saida / "ELE.pdf"
     saida_spd = pasta_saida / "SPD.pdf"
 
@@ -234,27 +224,46 @@ def processar_conjunto(
             tmp_path = Path(tmp_dir)
 
             print("=== ELE.pdf ===")
-            if confirmar_geracao(saida_ele):
-                docx_ele_pdf = tmp_path / "ele_out.pdf"
-                print(f"Convertendo DOCX -> PDF: {docx_ele.name}")
-                conversor.converter(docx_ele, docx_ele_pdf, tmp_path, "ele")
-                mesclar_pdfs(
-                    [pdf_ele, (docx_ele_pdf, f"ele_{docx_ele.stem}.pdf"), dim_pdf],
-                    saida_ele,
-                )
+            try:
+                pdf_ele = encontrar_arquivo_unico(pasta_ele, ".pdf")
+                docx_ele = encontrar_arquivo_unico(pasta_ele, ".docx")
+                dim_pdf = encontrar_dimensionamento(pasta_ref, nome_aldeia)
+                if confirmar_geracao(saida_ele):
+                    pasta_saida.mkdir(parents=True, exist_ok=True)
+                    docx_ele_pdf = tmp_path / "ele_out.pdf"
+                    print(f"Convertendo DOCX -> PDF: {docx_ele.name}")
+                    conversor.converter(docx_ele, docx_ele_pdf, tmp_path, "ele")
+                    mesclar_pdfs(
+                        [pdf_ele, (docx_ele_pdf, f"ele_{docx_ele.stem}.pdf"), dim_pdf],
+                        saida_ele,
+                    )
+                processou_algo = True
+            except Exception as e:
+                print(f"[AVISO] ELE.pdf pulado: {e}\n")
 
             print("=== SPD.pdf ===")
-            if confirmar_geracao(saida_spd):
-                docx_spda_pdf = tmp_path / "spda_out.pdf"
-                print(f"Convertendo DOCX -> PDF: {docx_spda.name}")
-                conversor.converter(docx_spda, docx_spda_pdf, tmp_path, "spda")
-                mesclar_pdfs(
-                    [pdf_spda, (docx_spda_pdf, f"spda_{docx_spda.stem}.pdf")],
-                    saida_spd,
-                )
+            try:
+                if not pasta_spda.is_dir():
+                    raise FileNotFoundError(f"Pasta SPDA não encontrada: {pasta_spda}")
+                pdf_spda = encontrar_arquivo_unico(pasta_spda, ".pdf")
+                docx_spda = encontrar_arquivo_unico(pasta_spda, ".docx")
+                if confirmar_geracao(saida_spd):
+                    pasta_saida.mkdir(parents=True, exist_ok=True)
+                    docx_spda_pdf = tmp_path / "spda_out.pdf"
+                    print(f"Convertendo DOCX -> PDF: {docx_spda.name}")
+                    conversor.converter(docx_spda, docx_spda_pdf, tmp_path, "spda")
+                    mesclar_pdfs(
+                        [pdf_spda, (docx_spda_pdf, f"spda_{docx_spda.stem}.pdf")],
+                        saida_spd,
+                    )
+                processou_algo = True
+            except Exception as e:
+                print(f"[AVISO] SPD.pdf pulado: {e}\n")
     finally:
         if conversor_local:
             conversor.fechar()
+
+    return processou_algo
 
 
 def main():
@@ -307,15 +316,15 @@ def main():
             print(f"Aldeia: {aldeia}")
             print(f"--------------------------------------------------")
             try:
-                processar_conjunto(
+                if processar_conjunto(
                     sub_ele,
                     pasta_spda / aldeia,
                     pasta_ref,
                     pasta_saida / aldeia,
                     nome_aldeia=aldeia,
                     conversor=conversor,
-                )
-                sucessos += 1
+                ):
+                    sucessos += 1
             except Exception as e:
                 print(f"[AVISO] Aldeia '{aldeia}' pulada: {e}\n")
 
