@@ -285,7 +285,7 @@ if defined DIR_ELE if exist "!DIR_ELE!\" (
 
             set "EXT_LABEL="
             if /i "!EXT!"==".rvt" set "EXT_LABEL=RVT"
-            if /i "!EXT!"==".docx" set "EXT_LABEL=DOCX"
+            if /i "!EXT!"==".docx" set "EXT_LABEL=DOCS"
             if /i "!EXT!"==".ifc" set "EXT_LABEL=IFC"
             if /i "!EXT!"==".dwg" set "EXT_LABEL=DWG"
             if /i "!EXT!"==".pdf" set "EXT_LABEL=PDF"
@@ -327,7 +327,7 @@ if exist "!DIR_SPDA!\" (
 
             set "EXT_LABEL="
             if /i "!EXT!"==".rvt" set "EXT_LABEL=RVT"
-            if /i "!EXT!"==".docx" set "EXT_LABEL=DOCX"
+            if /i "!EXT!"==".docx" set "EXT_LABEL=DOCS"
             if /i "!EXT!"==".ifc" set "EXT_LABEL=IFC"
             if /i "!EXT!"==".dwg" set "EXT_LABEL=DWG"
             if /i "!EXT!"==".pdf" set "EXT_LABEL=PDF"
