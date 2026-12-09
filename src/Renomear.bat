@@ -303,7 +303,7 @@ if defined DIR_ELE if exist "!DIR_ELE!\" (
 
             if "!PROCESSAR!"=="1" (
                 if defined EXT_LABEL (
-                    set "NOME_NOVO=!ALDEIA!_RES_!VOLUME!_!ALTURA!_ELE_!REDE!_!EXT_LABEL!_R00!EXT!"
+                    set "NOME_NOVO=!ALDEIA!_RES_!VOLUME!_!ALTURA!_!REDE!_ELE_!EXT_LABEL!_R00!EXT!"
                     call :RENOMEAR_ARQUIVO "ELE" "%%~nxF" "!NOME_NOVO!"
                 )
             )
